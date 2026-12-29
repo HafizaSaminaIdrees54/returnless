@@ -123,6 +123,7 @@ def score_recommendation(product, height_cm, preference, reference_size=None, *,
         raise ValueError("No size chart is configured for this product")
     body_ranges = estimate_body_ranges(brand_mapping, body_measurements, body_unit)
     candidates = candidate_features(product, rows, body_ranges, height_cm, preference)
+    candidates = [candidate for candidate in candidates if candidate["dimensions"]]
     if not candidates:
         raise ValueError("The product size chart has no garment measurements that match the available body data")
 

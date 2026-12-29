@@ -34,7 +34,7 @@ Import the same repository again with these settings.
 
 - Root Directory `frontend/merchant-portal`
 - Framework Preset Vite
-- Enable **Include source files outside of the Root Directory in the Build Step**. The build compiles the sibling customer widget.
+- The portal includes a bundled customer widget. Enabling **Include source files outside of the Root Directory in the Build Step** lets the build refresh it from the sibling widget source.
 - Build Command `npm run build`
 - Output Directory `dist`
 

@@ -12,14 +12,26 @@ from .database import Base, engine, get_db, SessionLocal, schema_lock
 from .models import AuditLog, BrandSizeMapping, OrderLine, Product, RecommendationEvent, RecommendationFeedback, RecommendationModel, SizeRow, Tenant, WidgetConfig
 from .recommendation import score_recommendation
 from .schemas import BrandSizeMappingIn, LoginIn, ProductIn, RecommendationFeedbackIn, RecommendationIn, SignupIn, TokenOut, WidgetConfigIn
-from .security import admin_user, create_token, current_user, hash_password, verify_password
+from .security import admin_user, create_token, current_user, hash_password, verify_password, rate_limit
 from .training import load_active_model, model_status, train_and_evaluate
+from .integrations import router as integrations_router
 
 app = FastAPI(title="ReturnLess API", version="1.0.0", description="Tenant-isolated recommendation and returns analytics API.")
+app.include_router(integrations_router)
 # The public widget has no cookies. Its recommendation request validates the
 # requesting store's configured domain below; wildcard CORS permits a widget
 # hosted on an external fashion storefront to complete its preflight request.
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if request.url.path.startswith("/api/v1/auth/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 def serialize_product(p: Product):
     return {"id":p.id,"name":p.name,"sku":p.sku,"category":p.category,"description":p.description,"cut":p.cut,"stretch":p.stretch,"size_unit":p.size_unit or "cm","custom_measurements":p.custom_measurements or [],"size_rows":[{"id":r.id,"label":r.label,"chest":r.chest,"waist":r.waist,"hip":r.hip,"length":r.length,"inseam":r.inseam,"shoulder":r.shoulder,"measurements":r.measurements or {}} for r in p.size_rows]}
@@ -119,14 +131,16 @@ def scheduled_training(request: Request, db: Session = Depends(get_db)):
     return train_and_evaluate(db)
 
 @app.post("/api/v1/auth/signup", response_model=TokenOut, status_code=201)
-def signup(payload: SignupIn, db: Session = Depends(get_db)):
-    if db.query(Tenant).filter((Tenant.email == payload.email) | (Tenant.domain == payload.domain.lower())).first(): raise HTTPException(409, "Email or store domain is already registered")
+def signup(payload: SignupIn, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "signup", 10)
+    if db.query(Tenant).filter((Tenant.email == payload.email.lower()) | (Tenant.domain == payload.domain)).first(): raise HTTPException(409, "Email or store domain is already registered")
     tenant = Tenant(store_name=payload.store_name, domain=payload.domain.lower().replace("https://", "").replace("http://", "").rstrip("/"), full_name=payload.full_name, email=payload.email.lower(), password_hash=hash_password(payload.password), store_key="rl_"+secrets.token_urlsafe(14), api_key_hash=hash_password(secrets.token_urlsafe(32)), allowed_origins=payload.domain)
     db.add(tenant); db.flush(); db.add(WidgetConfig(tenant_id=tenant.id)); seed_catalogue(db, tenant); audit(db,tenant.id,tenant.email,"merchant.signup"); db.commit(); db.refresh(tenant)
     return {"access_token":create_token(tenant),"user":user_out(tenant)}
 
 @app.post("/api/v1/auth/login", response_model=TokenOut)
-def login(payload: LoginIn, db: Session = Depends(get_db)):
+def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "login", 20)
     tenant = db.query(Tenant).filter(Tenant.email == payload.email.lower()).first()
     if not tenant or not verify_password(payload.password, tenant.password_hash): raise HTTPException(401, "Incorrect email or password")
     if not tenant.active: raise HTTPException(403, "This account has been suspended")
@@ -206,7 +220,8 @@ def request_origin_allowed(tenant: Tenant, request: Request):
     origin = request.headers.get("origin")
     # Local storefronts can use a merchant's chart during development.
     # Disable this exception in deployed environments with RETURNLESS_LOCAL_DEV=0.
-    if origin and os.getenv("RETURNLESS_LOCAL_DEV", "1") == "1" and urlparse(origin).hostname in {"localhost", "127.0.0.1", "::1"}:
+    local_default = "0" if os.getenv("VERCEL") == "1" or os.getenv("RETURNLESS_ENV") == "production" else "1"
+    if origin and os.getenv("RETURNLESS_LOCAL_DEV", local_default) == "1" and urlparse(origin).hostname in {"localhost", "127.0.0.1", "::1"}:
         return
     allowed = {entry.strip().replace("https://", "").replace("http://", "").rstrip("/").split(":")[0].lower() for entry in tenant.allowed_origins.split(",") if entry.strip()}
     if origin and origin != "null" and urlparse(origin).hostname not in allowed:
@@ -237,6 +252,7 @@ def public_brand_options(store_key:str, product_sku:str, gender:str="Unisex", re
 @app.post("/api/v1/recommendations")
 @app.post("/v1/recommendations")
 def recommendation(payload: RecommendationIn, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "recommendation", 120)
     tenant=db.query(Tenant).filter_by(store_key=payload.store_key,active=True).first()
     if not tenant: raise HTTPException(404,"Store not found")
     request_origin_allowed(tenant,request)
@@ -328,7 +344,11 @@ def analytics(user:Tenant=Depends(current_user),db:Session=Depends(get_db)):
 @app.get("/api/v1/analytics/export")
 def export_csv(user:Tenant=Depends(current_user),db:Session=Depends(get_db)):
     data=analytics(user,db); buffer=io.StringIO(); writer=csv.writer(buffer); writer.writerow(["SKU","Product","Category","Orders","Return rate"])
-    for item in data["product_rates"]: writer.writerow([item["sku"],item["name"],item["category"],item["orders"],item["return_rate"] if item["return_rate"] is not None else "Unavailable"])
+    def safe_cell(value):
+        if isinstance(value, str) and (value.startswith(("\t", "\r", "\n")) or value.lstrip().startswith(("=", "+", "-", "@"))):
+            return "'" + value
+        return value
+    for item in data["product_rates"]: writer.writerow([safe_cell(v) for v in [item["sku"],item["name"],item["category"],item["orders"],item["return_rate"] if item["return_rate"] is not None else "Unavailable"]])
     audit(db,user.id,user.email,"analytics.exported"); db.commit(); return StreamingResponse(iter([buffer.getvalue()]),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=returnless-analytics.csv"})
 
 @app.get("/api/v1/integration")
@@ -426,13 +446,21 @@ def get_config_for(db, tenant_id):
     return config
 def config_out(c): return {"primary_color":c.primary_color,"background_color":c.background_color,"font":c.font,"radius":c.radius,"language":c.language,"units":c.units,"confidence_threshold":c.confidence_threshold,"enabled":c.enabled,"categories":c.categories,"ab_enabled":c.ab_enabled,"traffic_percentage":c.traffic_percentage}
 async def parse_upload(file):
-    content=await file.read()
+    content=await file.read(20*1024*1024+1)
     if len(content)>20*1024*1024: raise HTTPException(413,"Files must be smaller than 20 MB")
+    filename=(file.filename or "").lower()
     try:
-        if file.filename.lower().endswith(".json"):
-            data=json.loads(content); return data if isinstance(data,list) else data.get("rows",[])
-        if file.filename.lower().endswith(".csv"): return list(csv.DictReader(io.StringIO(content.decode("utf-8-sig"))))
-    except (UnicodeDecodeError,json.JSONDecodeError) as e: raise HTTPException(422,f"Invalid upload: {e}")
+        if filename.endswith(".json"):
+            data=json.loads(content)
+            rows=data if isinstance(data,list) else data.get("rows") if isinstance(data,dict) else None
+        elif filename.endswith(".csv"):
+            rows=list(csv.DictReader(io.StringIO(content.decode("utf-8-sig"))))
+        else:
+            raise HTTPException(415,"Please upload a CSV or JSON file")
+        if not isinstance(rows,list) or len(rows)>10000 or not all(isinstance(row,dict) for row in rows):
+            raise HTTPException(422,"Upload must contain at most 10,000 object rows")
+        return rows
+    except (UnicodeDecodeError,json.JSONDecodeError,csv.Error): raise HTTPException(422,"Invalid CSV or JSON upload")
     raise HTTPException(415,"Please upload a CSV or JSON file")
 def seed_catalogue(db, tenant):
     product=Product(tenant_id=tenant.id,name="Essential Cotton Oxford",sku="OXF-001",category="Shirts",description="A breathable everyday Oxford shirt.",cut="Regular",stretch=False); db.add(product); db.flush()

@@ -1,0 +1,53 @@
+name: ReturnLess CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+        working-directory: backend
+      - name: Test core logic and API
+        run: python -m pytest tests --cov=app.recommendation --cov-report=term-missing --cov-report=xml --cov-fail-under=70
+        working-directory: backend
+      - name: Static security scan
+        run: python -m bandit -r app -lll
+        working-directory: backend
+      - name: Dependency security audit
+        run: python -m pip_audit -r requirements.txt
+        working-directory: backend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-coverage
+          path: backend/coverage.xml
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: frontend/merchant-portal
+      - run: npm ci
+        working-directory: frontend/customer-widget
+      - run: npm run build
+        working-directory: frontend/merchant-portal
+      - run: npm audit --audit-level=high
+        working-directory: frontend/merchant-portal
+      - run: npm audit --audit-level=high
+        working-directory: frontend/customer-widget

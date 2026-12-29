@@ -1,5 +1,6 @@
 from datetime import datetime
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+from urllib.parse import urlsplit
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 class SignupIn(BaseModel):
     store_name: str = Field(min_length=2, max_length=120)
@@ -7,6 +8,29 @@ class SignupIn(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
     email: EmailStr
     password: str = Field(min_length=10, max_length=100)
+
+    @field_validator("domain")
+    @classmethod
+    def normalize_domain(cls, value):
+        value = value.strip().lower()
+        parsed = urlsplit(value if "://" in value else "https://" + value)
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username
+                or parsed.password or parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
+            raise ValueError("Enter a store domain without a path or credentials")
+        host = parsed.hostname
+        if "." not in host and host != "localhost":
+            raise ValueError("Enter a valid store domain")
+        if any(not part or len(part) > 63 or part.startswith("-") or part.endswith("-")
+               or not all(char.isalnum() or char == "-" for char in part) for part in host.split(".")):
+            raise ValueError("Enter a valid store domain")
+        return host
+
+    @field_validator("password")
+    @classmethod
+    def bcrypt_length(cls, value):
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 UTF-8 bytes")
+        return value
 
 class LoginIn(BaseModel):
     email: str = Field(min_length=5, max_length=255)
@@ -26,6 +50,7 @@ class TokenOut(BaseModel):
     user: dict
 
 class SizeRowIn(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     id: int | None = None
     label: str = Field(min_length=1, max_length=20)
     chest: float | None = Field(default=None, gt=0)
@@ -118,6 +143,7 @@ class ProductIn(BaseModel):
         return value
 
 class RecommendationIn(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     store_key: str
     product_sku: str
     height_cm: float = Field(ge=120, le=230)

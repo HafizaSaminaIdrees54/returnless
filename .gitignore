@@ -16,4 +16,9 @@ tmp/
 .claude/
 .mcp.json
 NimroseAttire/
-/frontend/merchant-portal/public/returnless-widget.js
+.coverage
+htmlcov/
+.pytest_cache/
+coverage.xml
+bandit-report.json
+*.inspect.ndjson

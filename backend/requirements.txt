@@ -1,11 +1,11 @@
-fastapi==0.115.12
+fastapi==0.170.3
 uvicorn[standard]==0.34.0
 sqlalchemy==2.0.38
 psycopg[binary]==3.2.6
 pydantic[email]==2.10.6
-PyJWT==2.10.1
+PyJWT==2.15.1
 passlib[bcrypt]==1.7.4
 bcrypt==4.0.1
-python-multipart==0.0.20
+python-multipart==0.0.37
 scikit-learn==1.6.1
 joblib>=1.4,<2

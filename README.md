@@ -10,6 +10,8 @@ ReturnLess is a multi-tenant fit and returns platform for fashion merchants.
 
 For Vercel deployment, see [Vercel deployment guide](documentation/VERCEL.md).
 
+For milestone evidence and outstanding actions, see the [Week 5–12 status](documentation/WEEK-5-12-STATUS.md). The [demo runbook](documentation/DEMO-RUNBOOK.md), [provider setup](documentation/PROVIDERS.md) and [reports and slides](documentation/reports/) support the final defense.
+
 ## Run locally
 
 1. Start the API in PowerShell:

@@ -1,0 +1,6 @@
+-r requirements.txt
+pytest>=9.0.3,<10
+pytest-cov>=6,<7
+httpx>=0.27,<0.29
+bandit>=1.8,<2
+pip-audit>=2.7,<3
