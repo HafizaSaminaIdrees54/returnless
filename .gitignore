@@ -16,3 +16,4 @@ tmp/
 .claude/
 .mcp.json
 NimroseAttire/
+/frontend/merchant-portal/public/returnless-widget.js

@@ -8,6 +8,8 @@ ReturnLess is a multi-tenant fit and returns platform for fashion merchants.
 - `frontend/merchant-portal/` — React merchant and administrator portal.
 - `frontend/customer-widget/` — independent Shadow DOM widget for product pages.
 
+For Vercel deployment, see [Vercel deployment guide](documentation/VERCEL.md).
+
 ## Run locally
 
 1. Start the API in PowerShell:
@@ -21,7 +23,7 @@ ReturnLess is a multi-tenant fit and returns platform for fashion merchants.
    uvicorn app.main:app --reload --port 8000
    ```
 
-   The default database is `backend/returnless.db`. Set `DATABASE_URL` in `.env` to use PostgreSQL; the models and additive schema migration support both SQLite and PostgreSQL. Set a private `JWT_SECRET` before using the portal outside local development. `RETURNLESS_MODEL_DIR` optionally sets where versioned model artifacts are stored (default: `backend/model_artifacts`).
+   The default database is `backend/returnless.db`. Set `DATABASE_URL` in the environment to use PostgreSQL; the models and additive schema migration support both SQLite and PostgreSQL. Set a private `JWT_SECRET` before using the portal outside local development. New model artifacts are stored in the database.
 
 2. In a second terminal, run `npm install` and `npm run dev` in `frontend/merchant-portal`.
 3. Build or preview the customer widget independently with `npm install` and `npm run build` in `frontend/customer-widget`. The compiled script is `frontend/customer-widget/dist/returnless-widget.js`.

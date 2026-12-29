@@ -1,4 +1,4 @@
-import os
+import io
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -12,11 +12,15 @@ MIN_VERIFIED_EVENTS = 30
 
 def load_active_model(db: Session):
     record = db.query(RecommendationModel).filter_by(is_active=True).order_by(RecommendationModel.activated_at.desc()).first()
-    if not record or not record.artifact_path or not Path(record.artifact_path).is_file():
+    if not record:
         return None, "rule-based-v2"
     try:
         import joblib
-        return joblib.load(record.artifact_path), record.version
+        if record.artifact_data:
+            return joblib.load(io.BytesIO(record.artifact_data)), record.version
+        if record.artifact_path and Path(record.artifact_path).is_file():
+            return joblib.load(record.artifact_path), record.version
+        return None, "rule-based-v2"
     except (ImportError, OSError, ValueError, EOFError):
         return None, "rule-based-v2"
 
@@ -125,11 +129,9 @@ def train_and_evaluate(db: Session):
         return {"status": "rejected", "accuracy": accuracy, "previous_accuracy": previous_accuracy, "active_version": previous.version if previous else "rule-based-v2"}
 
     version = f"sklearn-v{stamp:%Y%m%dT%H%M%S}"
-    artifact_dir = Path(os.getenv("RETURNLESS_MODEL_DIR", "./model_artifacts"))
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    artifact = artifact_dir / f"{version}.joblib"
-    joblib.dump(model, artifact)
+    artifact = io.BytesIO()
+    joblib.dump(model, artifact, compress=3)
     db.query(RecommendationModel).filter_by(is_active=True).update({"is_active": False})
-    record = RecommendationModel(version=version, algorithm="scikit-learn-logistic-regression", status="active", sample_count=len(events), accuracy=accuracy, artifact_path=str(artifact.resolve()), metrics={"baseline_accuracy": baseline_accuracy, "holdout_events": len(test_ids), "verified_events": len(events)}, is_active=True, activated_at=stamp)
+    record = RecommendationModel(version=version, algorithm="scikit-learn-logistic-regression", status="active", sample_count=len(events), accuracy=accuracy, artifact_data=artifact.getvalue(), metrics={"baseline_accuracy": baseline_accuracy, "holdout_events": len(test_ids), "verified_events": len(events)}, is_active=True, activated_at=stamp)
     db.add(record); db.commit()
     return {"status": "active", "version": version, "accuracy": accuracy, "baseline_accuracy": baseline_accuracy, "verified_events": len(events)}

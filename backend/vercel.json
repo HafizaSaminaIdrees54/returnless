@@ -1,0 +1,6 @@
+{
+  "framework": "fastapi",
+  "crons": [
+    { "path": "/api/cron/train", "schedule": "0 4 * * 0" }
+  ]
+}

@@ -11,6 +11,10 @@ from .models import Tenant
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 bearer = HTTPBearer()
 SECRET = os.getenv("JWT_SECRET", "development-only-change-me")
+if (os.getenv("VERCEL") == "1" or os.getenv("RETURNLESS_ENV") == "production") and (
+    len(SECRET) < 32 or SECRET == "development-only-change-me"
+):
+    raise RuntimeError("Set JWT_SECRET to a random secret of at least 32 characters.")
 
 def hash_password(value: str): return pwd_context.hash(value)
 def verify_password(value: str, hashed: str): return pwd_context.verify(value, hashed)

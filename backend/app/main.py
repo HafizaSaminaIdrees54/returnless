@@ -1,4 +1,5 @@
 import asyncio, csv, io, json, os, secrets
+from hmac import compare_digest
 from urllib.parse import urlparse
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -7,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session, selectinload
-from .database import Base, engine, get_db, SessionLocal
+from .database import Base, engine, get_db, SessionLocal, schema_lock
 from .models import AuditLog, BrandSizeMapping, OrderLine, Product, RecommendationEvent, RecommendationFeedback, RecommendationModel, SizeRow, Tenant, WidgetConfig
 from .recommendation import score_recommendation
 from .schemas import BrandSizeMappingIn, LoginIn, ProductIn, RecommendationFeedbackIn, RecommendationIn, SignupIn, TokenOut, WidgetConfigIn
@@ -27,16 +28,26 @@ def audit(db, tenant_id, actor, action, detail=None): db.add(AuditLog(tenant_id=
 
 @app.on_event("startup")
 def startup():
+    with schema_lock():
+        initialize_database()
+    if os.getenv("VERCEL") != "1":
+        asyncio.get_running_loop().create_task(weekly_training_loop())
+
+def initialize_database():
     Base.metadata.create_all(engine)
     migrate_size_chart_columns()
     db = SessionLocal()
     try:
-        if not db.query(Tenant).filter_by(email="admin@returnless.local").first():
-            admin = Tenant(store_name="ReturnLess Admin", domain="returnless.local", full_name="System Administrator", email="admin@returnless.local", password_hash=hash_password("AdminPass!2026"), role="admin", store_key="rl_admin", api_key_hash=hash_password(secrets.token_urlsafe(24)))
+        production = os.getenv("VERCEL") == "1" or os.getenv("RETURNLESS_ENV") == "production"
+        admin_email = os.getenv("RETURNLESS_ADMIN_EMAIL") or ("" if production else "admin@returnless.local")
+        admin_password = os.getenv("RETURNLESS_ADMIN_PASSWORD") or ("" if production else "AdminPass!2026")
+        if bool(admin_email) != bool(admin_password):
+            raise RuntimeError("Set both RETURNLESS_ADMIN_EMAIL and RETURNLESS_ADMIN_PASSWORD.")
+        if admin_email and not db.query(Tenant).filter_by(email=admin_email.lower()).first():
+            admin = Tenant(store_name="ReturnLess Admin", domain="returnless.local", full_name="System Administrator", email=admin_email.lower(), password_hash=hash_password(admin_password), role="admin", store_key="rl_admin", api_key_hash=hash_password(secrets.token_urlsafe(24)))
             db.add(admin); db.commit()
         refresh_default_widget_colors(db)
     finally: db.close()
-    asyncio.get_running_loop().create_task(weekly_training_loop())
 
 def refresh_default_widget_colors(db):
     """Move stores still on the original teal defaults to the current palette.
@@ -53,6 +64,10 @@ def migrate_size_chart_columns():
     """Additive migration for existing SQLite/PostgreSQL catalogs."""
     with engine.begin() as connection:
         inspector = inspect(connection)
+        model_columns = {column["name"] for column in inspector.get_columns("recommendation_models")}
+        if "artifact_data" not in model_columns:
+            binary_type = "BYTEA" if engine.dialect.name == "postgresql" else "BLOB"
+            connection.execute(text(f"ALTER TABLE recommendation_models ADD COLUMN artifact_data {binary_type}"))
         product_columns = {column["name"] for column in inspector.get_columns("products")}
         size_columns = {column["name"] for column in inspector.get_columns("size_rows")}
         if "size_unit" not in product_columns:
@@ -92,6 +107,16 @@ async def weekly_training_loop():
 
 @app.get("/health")
 def health(): return {"status":"healthy","service":"returnless-api"}
+
+@app.get("/api/cron/train", include_in_schema=False)
+def scheduled_training(request: Request, db: Session = Depends(get_db)):
+    secret = os.getenv("CRON_SECRET", "")
+    if not secret or not compare_digest(request.headers.get("authorization", ""), f"Bearer {secret}"):
+        raise HTTPException(401, "Unauthorized")
+    latest = db.query(RecommendationModel).order_by(RecommendationModel.created_at.desc()).first()
+    if latest and datetime.utcnow() - latest.created_at < timedelta(days=7):
+        return {"status": "not_due"}
+    return train_and_evaluate(db)
 
 @app.post("/api/v1/auth/signup", response_model=TokenOut, status_code=201)
 def signup(payload: SignupIn, db: Session = Depends(get_db)):
@@ -307,8 +332,10 @@ def export_csv(user:Tenant=Depends(current_user),db:Session=Depends(get_db)):
     audit(db,user.id,user.email,"analytics.exported"); db.commit(); return StreamingResponse(iter([buffer.getvalue()]),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=returnless-analytics.csv"})
 
 @app.get("/api/v1/integration")
-def integration(user:Tenant=Depends(current_user),db:Session=Depends(get_db)):
-    return {"store_key":user.store_key,"domain":user.domain,"allowed_origins":user.allowed_origins,"embed_code":f'<script async src="https://cdn.example.com/returnless-widget.js"></script>\n<returnless-fit store-key="{user.store_key}" product-sku="YOUR-SKU" api-url="http://localhost:8000/api/v1"></returnless-fit>'}
+def integration(request:Request,user:Tenant=Depends(current_user),db:Session=Depends(get_db)):
+    api_url = (os.getenv("RETURNLESS_PUBLIC_API_URL") or f"{str(request.base_url).rstrip('/')}/api/v1").rstrip("/")
+    widget_url = os.getenv("RETURNLESS_WIDGET_URL") or "http://localhost:5173/returnless-widget.js"
+    return {"store_key":user.store_key,"domain":user.domain,"allowed_origins":user.allowed_origins,"embed_code":f'<script async src="{widget_url}"></script>\n<returnless-fit store-key="{user.store_key}" product-sku="YOUR-SKU" api-url="{api_url}"></returnless-fit>'}
 
 @app.get("/api/v1/feedback")
 def merchant_feedback(user:Tenant=Depends(current_user),db:Session=Depends(get_db)):
