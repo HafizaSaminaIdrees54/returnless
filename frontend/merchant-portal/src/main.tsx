@@ -13,7 +13,7 @@ import Landing from './Landing';
 import Integrations from './Integrations';
 import AuthAside from './AuthAside';
 
-const API=import.meta.env.VITE_API_URL || '/api/v1';
+const API=import.meta.env.VITE_RETURNLESS_API_URL || import.meta.env.VITE_API_URL || '/api/v1';
 type User={id:number;store_name:string;email:string;full_name:string;role:string;store_key:string;domain:string;active:boolean};
 type Product={id:number;name:string;sku:string;category:string;description:string;cut:string;stretch:boolean;size_rows:any[]};
 const api=async(path:string,opts:RequestInit={})=>{
