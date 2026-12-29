@@ -5,8 +5,9 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 DEFAULT_DB = Path(__file__).resolve().parent.parent / "returnless.db"
-DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DEFAULT_DB.as_posix()}")
-if os.getenv("VERCEL") == "1" and not os.getenv("DATABASE_URL"):
+HOSTED_DATABASE_URL = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
+DATABASE_URL = HOSTED_DATABASE_URL or f"sqlite:///{DEFAULT_DB.as_posix()}"
+if os.getenv("VERCEL") == "1" and not HOSTED_DATABASE_URL:
     raise RuntimeError("Set DATABASE_URL to a persistent PostgreSQL database on Vercel.")
 if os.getenv("VERCEL") == "1" and DATABASE_URL.startswith("sqlite"):
     raise RuntimeError("Use PostgreSQL for persistent storage on Vercel.")
