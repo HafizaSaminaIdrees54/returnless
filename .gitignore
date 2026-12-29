@@ -1,0 +1,17 @@
+node_modules/
+dist/
+__pycache__/
+.venv/
+*.pyc
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
+backend/returnless.db
+.env
+tmp/
+*.db
+*.db-*
+**/model_artifacts/
+**/.returnless-ai-stage/
+.claude/
+.mcp.json
